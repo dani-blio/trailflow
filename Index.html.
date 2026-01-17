@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    
+    <!-- SEO & Web Manifest -->
+    <title>TrailFlow - Planificador de Trail Running</title>
+    <meta name="description" content="Tu asistente personal para preparar carreras de montaña.">
+    <meta name="theme-color" content="#064e3b">
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;700;900&display=swap');
+        
+        :root {
+            --emerald-dark: #064e3b;
+            --stone-bg: #f5f5f4;
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: var(--stone-bg);
+            -webkit-tap-highlight-color: transparent;
+            margin: 0;
+            padding: 0;
+        }
+
+        /* Contenedor tipo móvil en escritorio */
+        #app {
+            max-width: 500px;
+            margin: 0 auto;
+            background: white;
+            min-height: 100vh;
+            box-shadow: 0 0 50px rgba(0,0,0,0.05);
+            position: relative;
+        }
+
+        @media (min-width: 640px) {
+            body {
+                background-color: #e7e5e4;
+                padding: 20px 0;
+            }
+            #app {
+                min-height: 90vh;
+                border-radius: 40px;
+                height: 850px;
+                overflow: hidden;
+            }
+        }
+
+        .android-shadow {
+            box-shadow: 0 4px 12px rgba(0,0,0,0.08);
+        }
+
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        
+        input[type="range"] {
+            -webkit-appearance: none;
+            height: 6px;
+            background: #e7e5e4;
+            border-radius: 5px;
+        }
+
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 22px;
+            height: 22px;
+            background: #047857;
+            border-radius: 50%;
+            cursor: pointer;
+            border: 3px solid white;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.2);
+        }
+
+        .active-tap:active {
+            transform: scale(0.97);
+            transition: transform 0.1s;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="app" class="flex flex-col shadow-2xl">
+        <!-- El contenido se genera dinámicamente -->
+    </div>
+
+    <script>
+        // --- ESTADO ---
+        let state = {
+            step: localStorage.getItem('tf_step') || 'setup',
+            level: localStorage.getItem('tf_level') || 'intermediate',
+            goal: localStorage.getItem('tf_goal') || 'short',
+            targetDate: localStorage.getItem('tf_targetDate') || '',
+            plan: JSON.parse(localStorage.getItem('tf_plan')) || null,
+            selectedWeek: parseInt(localStorage.getItem('tf_selectedWeek')) || 0,
+            activeWorkout: null,
+            items: JSON.parse(localStorage.getItem('tf_items')) || [
+                { id: 1, name: 'Zapatillas Trail', packed: true },
+                { id: 2, name: 'Chaleco Hidratación', packed: false },
+                { id: 3, name: 'Reloj GPS', packed: true },
+                { id: 4, name: 'Geles/Nutrición', packed: false }
+            ],
+            avail: JSON.parse(localStorage.getItem('tf_avail')) || {
+                Lunes: 1, Martes: 1, Miércoles: 1, Jueves: 1, Viernes: 1, Sábado: 3, Domingo: 4
+            }
+        };
+
+        function updateState(newData) {
+            state = { ...state, ...newData };
+            localStorage.setItem('tf_step', state.step);
+            localStorage.setItem('tf_level', state.level);
+            localStorage.setItem('tf_goal', state.goal);
+            localStorage.setItem('tf_targetDate', state.targetDate);
+            localStorage.setItem('tf_selectedWeek', state.selectedWeek);
+            if (state.plan) localStorage.setItem('tf_plan', JSON.stringify(state.plan));
+            localStorage.setItem('tf_items', JSON.stringify(state.items));
+            localStorage.setItem('tf_avail', JSON.stringify(state.avail));
+            render();
+        }
+
+        // --- LÓGICA ---
+        function generatePlan() {
+            if (!state.targetDate) return;
+            const today = new Date();
+            const target = new Date(state.targetDate);
+            const diffWeeks = Math.ceil(Math.abs(target - today) / (1000 * 60 * 60 * 24 * 7));
+            const totalWeeks = Math.min(Math.max(diffWeeks, 2), 24);
+            
+            const daysArr = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
+            const newPlan = [];
+
+            for (let w = 0; w < totalWeeks; w++) {
+                let volumeMult = 0.7 + (Math.min(w, 12) * 0.05);
+                if (w >= totalWeeks - 2) volumeMult *= 0.6;
+
+                const weekData = daysArr.map((day, dIdx) => {
+                    const hours = Math.round(state.avail[day] * volumeMult * 10) / 10;
+                    let type = 'easy';
+                    let icon = 'fa-person-running';
+                    let color = 'bg-green-100 text-green-700';
+
+                    if (hours <= 0.3) { type = 'rest'; icon = 'fa-bed'; color = 'bg-stone-100 text-stone-400'; }
+                    else if (day === 'Domingo') { type = 'long'; icon = 'fa-mountain-sun'; color = 'bg-blue-100 text-blue-700'; }
+                    else if (day === 'Martes' || day === 'Jueves') { type = 'intervals'; icon = 'fa-bolt'; color = 'bg-red-100 text-red-700'; }
+                    else if (day === 'Lunes') { type = 'strength'; icon = 'fa-dumbbell'; color = 'bg-purple-100 text-purple-700'; }
+
+                    return {
+                        id: `w${w}-d${dIdx}`,
+                        day,
+                        hours,
+                        type,
+                        icon,
+                        color,
+                        completed: false,
+                        desc: getDesc(type, hours)
+                    };
+                });
+                newPlan.push(weekData);
+            }
+            updateState({ plan: newPlan, step: 'plan', selectedWeek: 0 });
+        }
+
+        function getDesc(type, h) {
+            if (h <= 0) return "Descanso total.";
+            if (type === 'intervals') return `Series: ${Math.round(h*6)} repeticiones de 3' en cuesta técnica.`;
+            if (type === 'long') return `Salida montaña: ${h}h acumulando desnivel positivo.`;
+            if (type === 'strength') return "Fuerza Trail: Core, glúteos y estabilidad de tobillo.";
+            return `${Math.round(h*60)} min rodaje suave en Zona 2.`;
+        }
+
+        // --- UI ---
+        function render() {
+            const root = document.getElementById('app');
+            if (state.step === 'setup') {
+                root.innerHTML = renderSetup();
+            } else {
+                root.innerHTML = renderPlan();
+            }
+        }
+
+        function renderSetup() {
+            return `
+                <div class="p-8 pt-12 animate-in fade-in duration-500 h-full overflow-y-auto no-scrollbar">
+                    <div class="flex items-center gap-4 mb-10">
+                        <div class="bg-emerald-800 w-14 h-14 flex items-center justify-center rounded-2xl shadow-xl">
+                            <i class="fas fa-mountain text-white text-2xl"></i>
+                        </div>
+                        <div>
+                            <h1 class="text-3xl font-black italic uppercase tracking-tighter leading-none text-stone-900">TrailFlow</h1>
+                            <p class="text-[10px] font-black text-emerald-700 uppercase tracking-widest mt-1">Web Planner v1.0</p>
+                        </div>
+                    </div>
+
+                    <div class="space-y-8">
+                        <div>
+                            <label class="text-[11px] font-black uppercase text-stone-400 mb-2 block ml-1">Fecha del Objetivo</label>
+                            <input type="date" onchange="updateState({targetDate: this.value})" value="${state.targetDate}" 
+                                class="w-full p-5 bg-stone-50 border-2 border-stone-100 rounded-2xl text-lg font-bold outline-none focus:border-emerald-600">
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-4">
+                            <div class="space-y-2">
+                                <label class="text-[10px] font-black uppercase text-stone-400 ml-1">Nivel</label>
+                                <select onchange="updateState({level: this.value})" class="w-full p-4 bg-stone-50 border rounded-xl font-bold appearance-none">
+                                    <option value="beginner" ${state.level==='beginner'?'selected':''}>Básico</option>
+                                    <option value="intermediate" ${state.level==='intermediate'?'selected':''}>Medio</option>
+                                    <option value="advanced" ${state.level==='advanced'?'selected':''}>Pro</option>
+                                </select>
+                            </div>
+                            <div class="space-y-2">
+                                <label class="text-[10px] font-black uppercase text-stone-400 ml-1">Meta</label>
+                                <select onchange="updateState({goal: this.value})" class="w-full p-4 bg-stone-50 border rounded-xl font-bold appearance-none">
+                                    <option value="short" ${state.goal==='short'?'selected':''}>Trail < 15k</option>
+                                    <option value="medium" ${state.goal==='medium'?'selected':''}>Maratón</option>
+                                    <option value="long" ${state.goal==='long'?'selected':''}>Ultra</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="bg-stone-50 p-6 rounded-[2rem] border border-stone-100">
+                            <p class="text-[10px] font-black uppercase text-stone-400 mb-5">Horas/Día</p>
+                            ${Object.keys(state.avail).map(day => `
+                                <div class="flex items-center gap-4 mb-4">
+                                    <span class="text-[10px] font-bold w-10 uppercase text-stone-400">${day.slice(0,2)}</span>
+                                    <input type="range" min="0" max="6" step="0.5" value="${state.avail[day]}" 
+                                        onchange="let a={...state.avail}; a['${day}']=parseFloat(this.value); updateState({avail: a})" 
+                                        class="flex-1">
+                                    <span class="text-[10px] font-black w-8 text-right text-emerald-800">${state.avail[day]}h</span>
+                                </div>
+                            `).join('')}
+                        </div>
+
+                        <button onclick="generatePlan()" class="w-full bg-emerald-800 text-white py-6 rounded-3xl font-black uppercase tracking-widest active-tap shadow-lg">
+                            Generar Entrenamiento
+                        </button>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderPlan() {
+            const currentWeek = state.plan[state.selectedWeek];
+            return `
+                <div class="flex flex-col h-full overflow-hidden">
+                    <header class="p-6 pt-10 bg-white flex items-center justify-between border-b border-stone-100">
+                        <div class="flex items-center gap-3">
+                             <div class="w-10 h-10 bg-emerald-800 rounded-xl flex items-center justify-center shadow-lg">
+                                <i class="fas fa-mountain text-white text-sm"></i>
+                             </div>
+                             <h1 class="font-black italic uppercase text-lg">Semana ${state.selectedWeek + 1}</h1>
+                        </div>
+                        <button onclick="updateState({step:'setup'})" class="w-10 h-10 flex items-center justify-center bg-stone-100 rounded-full text-stone-500 active-tap">
+                            <i class="fas fa-cog"></i>
+                        </button>
+                    </header>
+
+                    <div class="flex overflow-x-auto p-4 gap-3 no-scrollbar bg-white border-b border-stone-50">
+                        ${state.plan.map((w, idx) => `
+                            <button onclick="updateState({selectedWeek:${idx}})" 
+                                class="min-w-[100px] p-4 rounded-2xl text-left transition-all active-tap border-2 ${state.selectedWeek === idx ? 'bg-stone-900 border-stone-900 text-white shadow-md' : 'bg-white text-stone-400 border-stone-100'}">
+                                <p class="text-[8px] font-black uppercase opacity-50">Bloque</p>
+                                <p class="text-[10px] font-black uppercase">${idx+1}</p>
+                            </button>
+                        `).join('')}
+                    </div>
+
+                    <div class="flex-1 overflow-y-auto p-5 space-y-4 pb-40 no-scrollbar">
+                        ${currentWeek.map(day => `
+                            <div onclick="openWorkout('${day.id}')" class="bg-white p-5 rounded-[1.8rem] border border-stone-100 android-shadow flex items-center justify-between active-tap ${day.completed ? 'opacity-40 border-emerald-100' : ''}">
+                                <div class="flex items-center gap-4">
+                                    <div class="w-12 h-12 rounded-2xl flex items-center justify-center ${day.color}">
+                                        <i class="fas ${day.icon} text-lg"></i>
+                                    </div>
+                                    <div>
+                                        <p class="text-[9px] font-black uppercase text-stone-400 mb-1">${day.day}</p>
+                                        <h4 class="font-black text-sm italic uppercase text-stone-800">${day.hours > 0 ? day.type : 'DESCANSO'}</h4>
+                                        <p class="text-[10px] font-bold text-stone-500">${day.hours}h de montaña</p>
+                                    </div>
+                                </div>
+                                ${day.completed ? '<i class="fas fa-check-circle text-emerald-600 text-xl"></i>' : '<i class="fas fa-chevron-right text-stone-200"></i>'}
+                            </div>
+                        `).join('')}
+                    </div>
+
+                    <!-- Checklist Flotante Inferior -->
+                    <div class="absolute bottom-0 left-0 right-0 p-6 bg-gradient-to-t from-white via-white to-transparent">
+                        <div class="bg-stone-900 w-full p-6 rounded-[2rem] shadow-2xl">
+                            <div class="flex gap-3 overflow-x-auto no-scrollbar">
+                                ${state.items.map(item => `
+                                    <div onclick="toggleItem(${item.id})" class="flex-shrink-0 flex items-center gap-3 px-4 py-3 rounded-xl border transition-all active-tap ${item.packed ? 'border-emerald-600 bg-emerald-900/20 text-emerald-400' : 'border-stone-700 bg-stone-800 text-stone-500'}">
+                                        <i class="fas ${item.packed ? 'fa-check-circle' : 'fa-circle'} text-[10px]"></i>
+                                        <span class="text-[10px] font-black uppercase whitespace-nowrap">${item.name}</span>
+                                    </div>
+                                `).join('')}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- MODAL DE DETALLES -->
+                <div id="modal-container" class="${state.activeWorkout ? '' : 'hidden'} absolute inset-0 z-50 flex items-end">
+                    <div class="absolute inset-0 bg-stone-900/80 backdrop-blur-sm" onclick="updateState({activeWorkout: null})"></div>
+                    <div class="relative w-full bg-white rounded-t-[3rem] p-10 animate-in slide-in-from-bottom duration-300">
+                        ${state.activeWorkout ? `
+                            <div class="mb-8">
+                                <p class="text-[11px] font-black text-emerald-600 uppercase tracking-widest">${state.activeWorkout.day}</p>
+                                <h3 class="text-3xl font-black italic uppercase text-stone-900">${state.activeWorkout.type}</h3>
+                            </div>
+                            <div class="bg-stone-50 p-6 rounded-3xl border border-stone-100 mb-8 text-xl font-bold italic text-stone-700 leading-snug">
+                                "${state.activeWorkout.desc}"
+                            </div>
+                            <button onclick="completeWorkout('${state.activeWorkout.id}')" class="w-full py-5 rounded-2xl bg-stone-900 text-white font-black uppercase tracking-widest active-tap shadow-lg">
+                                Completado
+                            </button>
+                        ` : ''}
+                    </div>
+                </div>
+            `;
+        }
+
+        window.openWorkout = id => updateState({ activeWorkout: state.plan.flat().find(d => d.id === id) });
+        window.completeWorkout = id => updateState({ plan: state.plan.map(w => w.map(d => d.id === id ? {...d, completed: true} : d)), activeWorkout: null });
+        window.toggleItem = id => updateState({ items: state.items.map(i => i.id === id ? {...i, packed: !i.packed} : i) });
+
+        render();
+    </script>
+</body>
+</html>
+
